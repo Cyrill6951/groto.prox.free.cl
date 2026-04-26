@@ -1,0 +1,29 @@
+# /etc/fail2ban/jail.local
+# Генерируется скриптом 06_configure_fail2ban.sh — __SSH_PORT__ заменяется на актуальный
+
+[DEFAULT]
+bantime  = 3600
+findtime = 600
+maxretry = 5
+banaction = ufw
+# Игнорируем локальные сети (при необходимости добавьте свой IP)
+ignoreip = 127.0.0.1/8 ::1 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16
+
+[sshd]
+enabled  = true
+port     = __SSH_PORT__
+filter   = sshd
+logpath  = /var/log/auth.log
+maxretry = 3
+bantime  = 7200
+
+[marzban-api]
+enabled  = true
+port     = 443,8000
+filter   = marzban-api
+# Marzban по умолчанию логирует в stdout контейнера — либо смонтируйте лог-файл,
+# либо включите логирование в файл в настройках Marzban и поправьте путь ниже.
+logpath  = /var/log/marzban/api.log
+maxretry = 5
+findtime = 300
+bantime  = 14400

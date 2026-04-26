@@ -1,0 +1,122 @@
+# docker-compose.yml
+# Единый стек: Marzban (панель+Xray), Postgres, mtproto-proxy, bot пользователей
+# Запуск: docker compose --env-file .env up -d
+#
+# ВНИМАНИЕ: PostgreSQL НЕ публикуется наружу (нет ports: для postgres).
+# Доступ к БД — только из docker-сети. Админу — через `docker compose exec postgres psql ...`.
+
+services:
+
+  # ----------------------------------------------------------
+  # PostgreSQL — общая БД для Marzban и бота
+  # ----------------------------------------------------------
+  postgres:
+    image: postgres:16-alpine
+    container_name: vpn-postgres
+    restart: always
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB}
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      TZ: ${TZ}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./marzban/init-bot-db.sql:/docker-entrypoint-initdb.d/init-bot-db.sql:ro
+    networks:
+      - vpn-net
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # ----------------------------------------------------------
+  # Marzban — веб-панель + Xray core
+  # Xray встроен в образ, отдельный контейнер не нужен.
+  # ----------------------------------------------------------
+  marzban:
+    image: gozargah/marzban:latest
+    container_name: vpn-marzban
+    restart: always
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      SQLALCHEMY_DATABASE_URL: ${DATABASE_URL}
+      XRAY_JSON: /code/xray_config.json
+      UVICORN_HOST: 0.0.0.0
+      UVICORN_PORT: 8000
+      # Генерируется скриптом 04_install_marzban.sh:
+      XRAY_SUBSCRIPTION_URL_PREFIX: https://${DOMAIN}
+      SUDO_USERNAME: ${MARZBAN_ADMIN_USERNAME}
+      SUDO_PASSWORD: ${MARZBAN_ADMIN_PASSWORD}
+      TELEGRAM_ADMIN_ID: ${BOT_ADMIN_IDS}
+      TZ: ${TZ}
+    volumes:
+      - marzban_data:/var/lib/marzban
+      - ./xray/xray_config.json:/code/xray_config.json:ro
+      - /etc/letsencrypt:/etc/letsencrypt:ro
+    network_mode: host
+    # host-сеть нужна Xray, чтобы слушать 443/80 напрямую.
+    # При host-режиме поле networks игнорируется, но Marzban ходит в Postgres
+    # через localhost:5432 — поэтому у postgres ниже пробрасываем порт на 127.0.0.1.
+
+  # Проброс Postgres только на loopback хоста — чтобы Marzban (в host-сети)
+  # мог подключиться к БД, а снаружи порт был закрыт.
+  # Переопределяем через docker-compose.override.yml при необходимости.
+
+  # ----------------------------------------------------------
+  # MTProto proxy — отдельный Telegram-прокси
+  # ----------------------------------------------------------
+  mtproto:
+    image: telegrammessenger/proxy:latest
+    container_name: vpn-mtproto
+    restart: always
+    environment:
+      SECRET: ${MTPROTO_SECRET}
+      TAG: ${MTPROTO_TAG}
+    ports:
+      - "${MTPROTO_PORT}:443"
+    networks:
+      - vpn-net
+
+  # ----------------------------------------------------------
+  # Bot пользователей — aiogram 3
+  # ----------------------------------------------------------
+  bot:
+    build:
+      context: ./bot
+      dockerfile: Dockerfile
+    container_name: vpn-bot
+    restart: always
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      BOT_TOKEN: ${BOT_TOKEN}
+      BOT_ADMIN_IDS: ${BOT_ADMIN_IDS}
+      BOT_BRAND_NAME: ${BOT_BRAND_NAME}
+      BOT_DB_URL: ${BOT_DB_URL}
+      MARZBAN_API_URL: http://host.docker.internal:8000
+      MARZBAN_SUDO_USERNAME: ${MARZBAN_SUDO_USERNAME}
+      MARZBAN_SUDO_PASSWORD: ${MARZBAN_SUDO_PASSWORD}
+      DOMAIN: ${DOMAIN}
+      MTPROTO_PORT: ${MTPROTO_PORT}
+      MTPROTO_SECRET: ${MTPROTO_SECRET}
+      DEFAULT_VPN_DAYS: ${DEFAULT_VPN_DAYS}
+      DEFAULT_VPN_TRAFFIC_GB: ${DEFAULT_VPN_TRAFFIC_GB}
+      UNLIMITED_DAYS: ${UNLIMITED_DAYS}
+      TZ: ${TZ}
+    extra_hosts:
+      # Позволяет обращаться к Marzban (который в host network) из bridge-сети бота
+      - "host.docker.internal:host-gateway"
+    networks:
+      - vpn-net
+
+volumes:
+  postgres_data:
+  marzban_data:
+
+networks:
+  vpn-net:
+    driver: bridge

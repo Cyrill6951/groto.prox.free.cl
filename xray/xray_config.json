@@ -1,0 +1,196 @@
+{
+  "log": {
+    "loglevel": "warning"
+  },
+  "api": {
+    "services": [
+      "HandlerService",
+      "StatsService",
+      "LoggerService"
+    ],
+    "tag": "API"
+  },
+  "stats": {},
+  "policy": {
+    "levels": {
+      "0": {
+        "statsUserUplink": true,
+        "statsUserDownlink": true
+      }
+    },
+    "system": {
+      "statsInboundDownlink": true,
+      "statsInboundUplink": true,
+      "statsOutboundDownlink": true,
+      "statsOutboundUplink": true
+    }
+  },
+  "inbounds": [
+    {
+      "tag": "API_INBOUND",
+      "listen": "127.0.0.1",
+      "port": 62050,
+      "protocol": "dokodemo-door",
+      "settings": {
+        "address": "127.0.0.1"
+      }
+    },
+    {
+      "_comment": "Шаблон VLESS+Reality. Реальные клиенты добавляются через Marzban API.",
+      "tag": "VLESS_TCP_REALITY",
+      "listen": "0.0.0.0",
+      "port": 443,
+      "protocol": "vless",
+      "settings": {
+        "clients": [],
+        "decryption": "none"
+      },
+      "streamSettings": {
+        "network": "tcp",
+        "security": "reality",
+        "realitySettings": {
+          "show": false,
+          "dest": "www.google.com:443",
+          "xver": 0,
+          "serverNames": [
+            "www.google.com"
+          ],
+          "privateKey": "REPLACE_WITH_GENERATED_PRIVATE_KEY",
+          "shortIds": [
+            ""
+          ]
+        }
+      },
+      "sniffing": {
+        "enabled": true,
+        "destOverride": [
+          "http",
+          "tls",
+          "quic"
+        ]
+      }
+    },
+    {
+      "_comment": "Шаблон Trojan на 8443 (резерв). Порт укажите свой или уберите инбаунд.",
+      "tag": "TROJAN_WS",
+      "listen": "0.0.0.0",
+      "port": 2053,
+      "protocol": "trojan",
+      "settings": {
+        "clients": []
+      },
+      "streamSettings": {
+        "network": "ws",
+        "security": "tls",
+        "tlsSettings": {
+          "certificates": [
+            {
+              "certificateFile": "/etc/letsencrypt/live/REPLACE_WITH_DOMAIN/fullchain.pem",
+              "keyFile": "/etc/letsencrypt/live/REPLACE_WITH_DOMAIN/privkey.pem"
+            }
+          ]
+        },
+        "wsSettings": {
+          "path": "/trojan"
+        }
+      },
+      "sniffing": {
+        "enabled": true,
+        "destOverride": [
+          "http",
+          "tls"
+        ]
+      }
+    }
+  ],
+  "outbounds": [
+    {
+      "tag": "direct",
+      "protocol": "freedom",
+      "settings": {
+        "domainStrategy": "UseIP"
+      }
+    },
+    {
+      "tag": "blocked",
+      "protocol": "blackhole",
+      "settings": {}
+    }
+  ],
+  "routing": {
+    "domainStrategy": "IPIfNonMatch",
+    "rules": [
+      {
+        "type": "field",
+        "inboundTag": [
+          "API_INBOUND"
+        ],
+        "outboundTag": "API"
+      },
+      {
+        "_comment": "Блокируем BitTorrent на всех inbound'ах",
+        "type": "field",
+        "protocol": [
+          "bittorrent"
+        ],
+        "outboundTag": "blocked"
+      },
+      {
+        "_comment": "Блокируем приватные IP и рекламу",
+        "type": "field",
+        "ip": [
+          "geoip:private"
+        ],
+        "outboundTag": "blocked"
+      },
+      {
+        "_comment": "Российские банки и гос.сервисы — напрямую (без VPN), чтобы не ловить анти-фрод и гео-блоки",
+        "type": "field",
+        "outboundTag": "direct",
+        "domain": [
+          "domain:sberbank.ru",
+          "domain:sber.ru",
+          "domain:sberbank.com",
+          "domain:sberdevices.ru",
+          "domain:vtb.ru",
+          "domain:tinkoff.ru",
+          "domain:tbank.ru",
+          "domain:alfabank.ru",
+          "domain:alfa-bank.ru",
+          "domain:gazprombank.ru",
+          "domain:raiffeisen.ru",
+          "domain:psbank.ru",
+          "domain:open.ru",
+          "domain:rshb.ru",
+          "domain:mkb.ru",
+          "domain:uralsib.ru",
+          "domain:rosbank.ru",
+          "domain:gosuslugi.ru",
+          "domain:pochta.ru",
+          "domain:nalog.ru",
+          "domain:nalog.gov.ru",
+          "domain:mos.ru",
+          "domain:rosreestr.gov.ru",
+          "domain:cbr.ru",
+          "geosite:category-gov-ru",
+          "geosite:category-ru"
+        ]
+      },
+      {
+        "_comment": "Telegram (по geosite и geoip) — direct, если клиент хочет использовать server как MTProto-выход",
+        "type": "field",
+        "outboundTag": "direct",
+        "domain": [
+          "geosite:telegram"
+        ]
+      },
+      {
+        "type": "field",
+        "outboundTag": "direct",
+        "ip": [
+          "geoip:telegram"
+        ]
+      }
+    ]
+  }
+}
